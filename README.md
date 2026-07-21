@@ -344,3 +344,5 @@ No part of this project is intended to **infringe upon intellectual property rig
 Users must ensure their own compliance with **national implementations of EU directives**, and are responsible for how they apply or modify this code.
 
 </details>
+
+# See Also other [Github projects](https://github.com/Berg0162/) by the maker.
