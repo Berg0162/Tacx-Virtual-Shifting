@@ -165,7 +165,6 @@ void CPS::server_setupCPS(NimBLEServer* pServer) {
                                                                             NIMBLE_PROPERTY::READ);
     // Set server_CP_Location for sensor
     server_CP_Location_Chr->setValue(&client_CP_Location_Value, 1); // Set default 
-    server_CyclingPower_Service->start();   
 }
 
 bool CPS::client_CyclingPower_Connect(NimBLEClient* pClient) {

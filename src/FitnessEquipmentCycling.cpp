@@ -227,8 +227,7 @@ void FEC::server_setupFEC(NimBLEServer* pServer) {
   server_FEC_Rxd_Chr->setCallbacks(new server_FEC_Rxd_Chr_callbacks(this));
   server_FEC_Txd_Chr = server_FitnessEquipmentCycling_Service->createCharacteristic(UUID_TACX_FEC_TXD_CHARACTERISTIC, \
                                                                         NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
-  server_FEC_Txd_Chr->setCallbacks(new server_FEC_Txd_Chr_callback(this));
-  server_FitnessEquipmentCycling_Service->start();    
+  server_FEC_Txd_Chr->setCallbacks(new server_FEC_Txd_Chr_callback(this));   
 }
 
 void FEC::server_FEC_Rxd_Chr_Notify(uint8_t* pData, size_t length) {
@@ -367,10 +366,18 @@ bool FEC::isTrainerMoving(void) {
 }
 
 uint8_t FEC::getRoadFeelIntensity(void) {
-  // Calculate Road Feel Intensity as a function of zwiftInstantGrade Percentage
-  if(zwiftInstantGrade <= 0.0f) return (uint8_t)100;
-  return (uint8_t)(100.0f - std::clamp(zwiftInstantGrade*20.0f, 0.0f, 100.0f) ); // Limit value between 0 and 100
-}
+    // Road feel intensity scales inversely with grade
+    // Range: [80, 100]
+    // Full intensity at <= 0%, minimum at >= 5%
+
+    if (zwiftInstantGrade <= 0.0f)
+        return 100;
+
+    // Human tactile perception is not linear. Consider a mild curve:
+    float normalized = std::clamp(zwiftInstantGrade / 5.0f, 0.0f, 1.0f);
+    float intensity = 100.0f - 20.0f * std::sqrt(normalized);
+    return static_cast<uint8_t>(intensity);
+};
 
 #ifdef TACXNEO_HAPTIC_FEEDBACK
 void FEC::xTaskGiveHapticFeedback(void *parameter) {
@@ -382,8 +389,7 @@ void FEC::xTaskGiveHapticFeedback(void *parameter) {
 
         if (fecInstance->isTrainerMoving()) {
             const uint8_t type = WOODEN_BOARDS;
-            const uint8_t intensity = 0x50;
-
+            uint8_t intensity = fecInstance->getRoadFeelIntensity();
             //LOG("--> Haptic Feedback Event type: 0x%02X intensity: 0x%02X", type, intensity);
             // Trigger haptic feedback with sequence of Road Feel data
             fecInstance->writeFECRoadFeel(type, intensity); // 1
@@ -393,7 +399,7 @@ void FEC::xTaskGiveHapticFeedback(void *parameter) {
             fecInstance->writeFECRoadFeel(type, intensity); // 3
             vTaskDelay(pdMS_TO_TICKS(100));
             // Done! Set to: NONE
-            fecInstance->writeFECRoadFeel(NONE, intensity); // reset
+            fecInstance->writeFECRoadFeel(NONE, 0x32); // reset to 50%
         }
     }
 }
@@ -622,7 +628,7 @@ void FEC::setTrainerInNeutral(void) {
 
 void FEC::updateTrainerResistance(UTILS::TrainerMode zwiftTrainerMode, uint64_t zwiftPower, int64_t zwiftGrade, \
                                     uint64_t zwiftGearRatio, uint16_t zwiftBicycleWeight, uint16_t zwiftUserWeight) {
-  // Store zwiftGrade locally
+  // Store zwiftGrade locally to calculate haptic feedback intensity --> FEC::getRoadFeelIntensity()
   zwiftInstantGrade = (float)(zwiftGrade)/100.0f;
   // SIM Mode (NO VS), use simple Track Resistance
   if (zwiftTrainerMode == UTILS::TrainerMode::SIM_MODE) {

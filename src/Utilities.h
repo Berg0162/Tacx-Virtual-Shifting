@@ -46,9 +46,9 @@ class UTILS {
   enum class TrainerMode : uint8_t {
         ERG_MODE = 0,
         SIM_MODE = 1,
-        SIM_MODE_VIRTUAL_SHIFTING = 2
+        SIM_MODE_VIRTUAL_SHIFTING = 2,
+        DEFAULT_MODE = 3
     };
-
   static const uint16_t FEC_ZERO;
   static const int16_t MAX_FEASIBLE_GRADE;
   static const int16_t MIN_FEASIBLE_GRADE;  

@@ -55,7 +55,6 @@ void DIS::server_setupDIS(NimBLEServer* pServer) {
     server_DIS_Firmware_Chr->setValue(client_DIS_Firmware_Str);
     server_DIS_Software_Chr->setValue(client_DIS_Software_Str);
 */
-    server_DeviceInformation_Service->start();
 };
 
 bool DIS::client_DeviceInformation_Connect(NimBLEClient* pClient) {

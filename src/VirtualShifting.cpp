@@ -141,8 +141,7 @@ void ZVS::server_setupZVS(NimBLEServer* pServer) {
     server_VS_SYNCRX_Chr = server_VS_Service->createCharacteristic(ZWIFT_SYNCRX_CHARACTERISTIC_UUID, NIMBLE_PROPERTY::WRITE_NR);
     server_VS_SYNCRX_Chr->setCallbacks(new server_VS_SYNCRX_Chr_callbacks(this));
     server_VS_SYNCTX_Chr = server_VS_Service->createCharacteristic(ZWIFT_SYNCTX_CHARACTERISTIC_UUID, NIMBLE_PROPERTY::INDICATE);
-    server_VS_SYNCTX_Chr->setCallbacks(new server_VS_SYNCTX_Chr_callbacks(this));   
-    server_VS_Service->start();   
+    server_VS_SYNCTX_Chr->setCallbacks(new server_VS_SYNCTX_Chr_callbacks(this));     
 }
 
 std::map<uint8_t, uint64_t> ZVS::getZwiftDataValues(std::vector<uint8_t> *requestData) {
@@ -255,6 +254,23 @@ void ZVS::updateTrainerMode(UTILS::TrainerMode newZwiftTrainerMode) {
     }
 }
 
+bool ZVS::hasWeightChanged(uint16_t newZwiftBicycleWeight, uint16_t newZwiftUserWeight) {
+  bool weightChanged = (prevZwiftBicycleWeight != newZwiftBicycleWeight || prevZwiftUserWeight != newZwiftUserWeight);
+  if(weightChanged) {
+    prevZwiftBicycleWeight = newZwiftBicycleWeight;
+    prevZwiftUserWeight = newZwiftUserWeight;
+  }
+  return weightChanged;
+}
+
+bool ZVS::hasGearRatioChanged(uint64_t newZwiftGearRatio) {
+  bool gearRatioChanged = (prevZwiftGearRatio != newZwiftGearRatio);
+  if(gearRatioChanged) {
+    prevZwiftGearRatio = newZwiftGearRatio;
+  }
+  return gearRatioChanged;
+}
+
 void ZVS::processZwiftSyncRequest(std::vector<uint8_t> *requestData) {
     if (requestData->size() < 3) {
       return;
@@ -282,16 +298,18 @@ void ZVS::processZwiftSyncRequest(std::vector<uint8_t> *requestData) {
               server_VS_SYNCTX_Chr->setValue(zwiftSyncReq10Response, sizeof(zwiftSyncReq10Response));
               server_VS_SYNCTX_Chr->indicate();
             }
-        } if( (zwiftCommandSubtype == 0x08) && (zwiftCommandLength == 0x88) && (requestData->at(3) == 0x04) ) { 
+            break;
+        }
+        if( (zwiftCommandSubtype == 0x08) && (zwiftCommandLength == 0x88) && (requestData->at(3) == 0x04) ) { 
             // Status request Zwift Play ->  [00 08 88 04]
             LOG(" -> Zwift 0x08 Status Request: Responded!");
             if(isServerVSsynctxIndicateEnabled) {
               server_VS_SYNCTX_Chr->setValue(zwiftSyncReq3Response, sizeof(zwiftSyncReq3Response));
               server_VS_SYNCTX_Chr->indicate();
             }
-        } else
-            LOG(" -> Unsolved Zwift 0x08 Request: No Response!");  
-        return;
+            break;
+        }
+        LOG(" -> Unsolved Zwift 0x08 Request: No Response!");  
         break;
 
       // Change request (ERG / SIM mode / Gear ratio / ...)
@@ -342,30 +360,48 @@ void ZVS::processZwiftSyncRequest(std::vector<uint8_t> *requestData) {
             double gearRatio = (float)zwiftGearRatio/10000;
             int currentGear = UTILS::getGearNumberFromRatio(gearRatio);
             LOG(" -> zwiftGearRatio: %4.2f -> Gear: %d", gearRatio, currentGear);
-#endif
-            if (zwiftGearRatio == 0) updateTrainerMode(UTILS::TrainerMode::SIM_MODE);
-            else updateTrainerMode(UTILS::TrainerMode::SIM_MODE_VIRTUAL_SHIFTING);
+#endif     
+            if (zwiftGearRatio == 0) {
+              updateTrainerMode(UTILS::TrainerMode::SIM_MODE);
+              prevZwiftGearRatio = 0; // reset
+            } else {
+              if(zwiftTrainerMode != UTILS::TrainerMode::SIM_MODE_VIRTUAL_SHIFTING) {
+                updateTrainerMode(UTILS::TrainerMode::SIM_MODE_VIRTUAL_SHIFTING);
+                prevZwiftGearRatio = 0; // reset
+              }
+            }
 
+            // Determine the need for updating FEC User Configuration
             if (requestValues.find(0x20) != requestValues.end()) {
               zwiftBicycleWeight = requestValues.at(0x20);
               if (requestValues.find(0x28) != requestValues.end()) {
                 zwiftUserWeight = requestValues.at(0x28);
-                if (!FEC::getInstance()->writeFECUserConfiguration((uint16_t)(zwiftBicycleWeight / 5), zwiftUserWeight, \
+                // Guard to avoid trainer overload by quickly repeated writeFECUserConfiguration() (typically ROUVY behavior)
+                if(hasWeightChanged(zwiftBicycleWeight, zwiftUserWeight)) {
+                  if (!FEC::getInstance()->writeFECUserConfiguration((uint16_t)(zwiftBicycleWeight / 5), zwiftUserWeight, \
                                 (uint8_t)(UTILS::wheelDiameter / 0.01), (uint8_t)round(UTILS::defaultGearRatio / 0.03)) ) {
-                  LOG("Error writing FEC user configuration");
+                    LOG("Error writing FEC User Configuration");
+                    prevZwiftBicycleWeight = 0; // reset
+                    prevZwiftUserWeight = 0; // reset
+                  } else LOG("FEC User Configuration written successfully!");
                 }
               }
               LOG(" -> zwiftBicycleWeight: %4.1f zwiftUserWeight: %4.1f", (float)zwiftBicycleWeight/100, \
                                                                                          (float)zwiftUserWeight/100);
             }
 
+            // Guard to avoid trainer overload by quickly repeated updateTrainerResistance() calls (typically ROUVY behavior)
+            if(!hasGearRatioChanged(zwiftGearRatio)) {
+              break;
+            }
+            
             // Update NOW the Trainer Resistance accordingly
             FEC::getInstance()->updateTrainerResistance(zwiftTrainerMode, zwiftPower, zwiftGrade, zwiftGearRatio, \
                                                                                 zwiftBicycleWeight, zwiftUserWeight);
 #ifdef TACXNEO_HAPTIC_FEEDBACK
-            // Gear has Changed -> Trigger Haptic Feedback Event
-            if(zwiftTrainerMode == UTILS::TrainerMode::SIM_MODE_VIRTUAL_SHIFTING)
-              FEC::getInstance()->triggerHapticFeedback(zwiftGearRatio);
+              // Gear has Changed -> Trigger Haptic Feedback Event
+              if(zwiftTrainerMode == UTILS::TrainerMode::SIM_MODE_VIRTUAL_SHIFTING)
+                FEC::getInstance()->triggerHapticFeedback(zwiftGearRatio);
 #endif
             break;
           } // scope

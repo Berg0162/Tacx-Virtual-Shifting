@@ -97,7 +97,6 @@ void CSC::server_setupCSC(NimBLEServer* pServer) {
                                                                             NIMBLE_PROPERTY::READ);
     // Set server_CSC_Location for sensor
     server_CSC_Location_Chr->setValue(&client_CSC_Location_Value, 1); // Set Default
-    server_CyclingSpeedCadence_Service->start();    
 }
 
 void CSC::server_CSC_Measurement_Chr_Notify(uint8_t* pData, size_t length) {
